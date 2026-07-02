@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>똥피하기 게임</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none; /* 모바일에서 화면 스크롤 방지 */
+            overflow: hidden;
+            background-color: #f3f4f6;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            background-color: #87CEEB; /* 하늘색 배경 */
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center h-screen relative">
+
+    <!-- 게임 컨테이너 -->
+    <div class="relative w-full max-w-md p-2">
+        <!-- 메인 게임 캔버스 -->
+        <canvas id="gameCanvas" width="400" height="600" class="w-full max-w-[400px] h-[600px] object-contain"></canvas>
+
+        <!-- UI 오버레이: 시작 화면 -->
+        <div id="startScreen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/60 rounded-lg m-2 z-10">
+            <h1 class="text-5xl font-bold text-white mb-4">💩 피하기</h1>
+            <p class="text-gray-200 mb-8 text-center px-4">
+                좌우 방향키 또는 하단 버튼을 이용해<br>하늘에서 떨어지는 똥을 피하세요!
+            </p>
+            <button id="startBtn" class="bg-yellow-400 hover:bg-yellow-500 text-yellow-900 font-bold py-3 px-8 rounded-full text-xl shadow-lg transition transform hover:scale-105">
+                게임 시작
+            </button>
+        </div>
+
+        <!-- UI 오버레이: 게임 오버 화면 -->
+        <div id="gameOverScreen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 rounded-lg m-2 z-10 hidden">
+            <h1 class="text-4xl font-bold text-red-500 mb-2">게임 오버! 😵</h1>
+            <p class="text-white text-2xl mb-6">최종 점수: <span id="finalScore" class="font-bold text-yellow-400">0</span></p>
+            <button id="restartBtn" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-full text-xl shadow-lg transition transform hover:scale-105">
+                다시 하기
+            </button>
+        </div>
+
+        <!-- 현재 점수 표시 -->
+        <div class="absolute top-4 left-4 text-white font-bold text-xl drop-shadow-md z-0 hidden" id="scoreDisplay">
+            점수: <span id="currentScore">0</span>
+        </div>
+
+        <!-- 모바일 터치 컨트롤 (작은 화면에서만 표시) -->
+        <div id="mobileControls" class="flex justify-between w-full mt-4 sm:hidden px-4 gap-4">
+            <button id="leftBtn" class="flex-1 bg-gray-700/50 active:bg-gray-700 text-white p-4 rounded-xl text-3xl font-bold touch-manipulation select-none">
+                ⬅️
+            </button>
+            <button id="rightBtn" class="flex-1 bg-gray-700/50 active:bg-gray-700 text-white p-4 rounded-xl text-3xl font-bold touch-manipulation select-none">
+                ➡️
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI 엘리먼트
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const currentScoreEl = document.getElementById('currentScore');
+        const finalScoreEl = document.getElementById('finalScore');
+        const leftBtn = document.getElementById('leftBtn');
+        const rightBtn = document.getElementById('rightBtn');
+        const mobileControls = document.getElementById('mobileControls');
+
+        // 게임 상태 변수
+        let isPlaying = false;
+        let animationId;
+        let score = 0;
+        let frameCount = 0;
+        let difficultyMultiplier = 1;
+
+        // 플레이어 객체
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 60,
+            width: 40,
+            height: 40,
+            speed: 6,
+            dx: 0,
+            emoji: '🏃'
+        };
+
+        // 장애물(똥) 배열
+        let poops = [];
+
+        // 방향키 상태
+        const keys = {
+            ArrowLeft: false,
+            ArrowRight: false
+        };
+
+        // 이벤트 리스너: 키보드 입력
+        window.addEventListener('keydown', (e) => {
+            if (keys.hasOwnProperty(e.key)) {
+                keys[e.key] = true;
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (keys.hasOwnProperty(e.key)) {
+                keys[e.key] = false;
+            }
+        });
+
+        // 이벤트 리스너: 모바일 터치 버튼
+        const handleTouchStart = (direction) => (e) => {
+            e.preventDefault(); // 기본 터치 이벤트(더블탭 확대 등) 방지
+            keys[direction] = true;
+        };
+        const handleTouchEnd = (direction) => (e) => {
+            e.preventDefault();
+            keys[direction] = false;
+        };
+
+        leftBtn.addEventListener('touchstart', handleTouchStart('ArrowLeft'), {passive: false});
+        leftBtn.addEventListener('touchend', handleTouchEnd('ArrowLeft'), {passive: false});
+        leftBtn.addEventListener('mousedown', handleTouchStart('ArrowLeft'));
+        leftBtn.addEventListener('mouseup', handleTouchEnd('ArrowLeft'));
+        leftBtn.addEventListener('mouseleave', handleTouchEnd('ArrowLeft'));
+
+        rightBtn.addEventListener('touchstart', handleTouchStart('ArrowRight'), {passive: false});
+        rightBtn.addEventListener('touchend', handleTouchEnd('ArrowRight'), {passive: false});
+        rightBtn.addEventListener('mousedown', handleTouchStart('ArrowRight'));
+        rightBtn.addEventListener('mouseup', handleTouchEnd('ArrowRight'));
+        rightBtn.addEventListener('mouseleave', handleTouchEnd('ArrowRight'));
+
+
+        // 똥 생성 함수
+        function spawnPoop() {
+            const size = 30 + Math.random() * 10; // 30~40 크기
+            const x = Math.random() * (canvas.width - size);
+            // 점수에 따라 떨어지는 속도 증가
+            const speed = (Math.random() * 3 + 2) * difficultyMultiplier; 
+            
+            poops.push({
+                x: x,
+                y: -size,
+                width: size,
+                height: size,
+                speed: speed,
+                emoji: '💩'
+            });
+        }
+
+        // 초기화 함수
+        function initGame() {
+            player.x = canvas.width / 2 - player.width / 2;
+            poops = [];
+            score = 0;
+            frameCount = 0;
+            difficultyMultiplier = 1;
+            keys.ArrowLeft = false;
+            keys.ArrowRight = false;
+            currentScoreEl.innerText = score;
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            scoreDisplay.classList.remove('hidden');
+            
+            isPlaying = true;
+            gameLoop();
+        }
+
+        // 게임 오버 처리
+        function gameOver() {
+            isPlaying = false;
+            cancelAnimationFrame(animationId);
+            finalScoreEl.innerText = score;
+            gameOverScreen.classList.remove('hidden');
+            scoreDisplay.classList.add('hidden');
+        }
+
+        // 충돌 감지 로직 (AABB - 둥근 이모지 특성상 판정 박스를 조금 작게 설정하여 관대하게)
+        function checkCollision(rect1, rect2) {
+            const hitboxMargin = 8; // 판정을 조금 작게 설정
+            return (
+                rect1.x + hitboxMargin < rect2.x + rect2.width - hitboxMargin &&
+                rect1.x + rect1.width - hitboxMargin > rect2.x + hitboxMargin &&
+                rect1.y + hitboxMargin < rect2.y + rect2.height - hitboxMargin &&
+                rect1.y + rect1.height > rect2.y + hitboxMargin // 플레이어 바닥은 여유 없음
+            );
+        }
+
+        // 상태 업데이트
+        function update() {
+            if (!isPlaying) return;
+
+            frameCount++;
+
+            // 난이도 증가 로직 (시간이 지날수록 똥이 자주, 빨리 떨어짐)
+            if (frameCount % 60 === 0) {
+                score += 10; // 1초(약 60프레임)마다 점수 10점 추가
+                currentScoreEl.innerText = score;
+                
+                if (score % 100 === 0) {
+                    difficultyMultiplier += 0.1; // 100점마다 속도 증가
+                }
+            }
+
+            // 똥 생성 주기 (점수가 높을수록 주기가 짧아짐)
+            let spawnRate = Math.max(15, 40 - Math.floor(score / 50));
+            if (frameCount % spawnRate === 0) {
+                spawnPoop();
+            }
+
+            // 플레이어 이동 로직
+            if (keys.ArrowLeft) {
+                player.x -= player.speed;
+            }
+            if (keys.ArrowRight) {
+                player.x += player.speed;
+            }
+
+            // 화면 밖으로 나가지 못하게 제한
+            if (player.x < 0) player.x = 0;
+            if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+
+            // 똥 이동 로직 및 화면 밖 처리
+            for (let i = poops.length - 1; i >= 0; i--) {
+                const poop = poops[i];
+                poop.y += poop.speed;
+
+                // 충돌 검사
+                if (checkCollision(player, poop)) {
+                    gameOver();
+                    return; // 충돌 시 즉시 업데이트 종료
+                }
+
+                // 바닥에 닿은 똥 제거
+                if (poop.y > canvas.height) {
+                    poops.splice(i, 1);
+                    score += 5; // 피할 때마다 5점 추가
+                    currentScoreEl.innerText = score;
+                }
+            }
+        }
+
+        // 화면 그리기
+        function draw() {
+            // 배경 지우기
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 바닥 (땅) 그리기
+            ctx.fillStyle = '#8B4513'; // 갈색 땅
+            ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
+
+            // 이모지 그리기 설정
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            // 플레이어 그리기
+            ctx.font = `${player.width}px sans-serif`;
+            ctx.fillText(player.emoji, player.x + player.width / 2, player.y + player.height / 2);
+
+            // 똥 그리기
+            for (const poop of poops) {
+                ctx.font = `${poop.width}px sans-serif`;
+                ctx.fillText(poop.emoji, poop.x + poop.width / 2, poop.y + poop.height / 2);
+            }
+        }
+
+        // 메인 게임 루프
+        function gameLoop() {
+            update();
+            draw();
+
+            if (isPlaying) {
+                animationId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        // 버튼 이벤트 바인딩
+        startBtn.addEventListener('click', initGame);
+        restartBtn.addEventListener('click', initGame);
+
+        // 초기 화면 그리기 (배경만)
+        draw();
+
+    </script>
+</body>
+</html>
